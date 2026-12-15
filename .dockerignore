@@ -1,0 +1,29 @@
+# Git & OS
+.git
+.gitignore
+.DS_Store
+*.swp
+*.swo
+.vscode
+.idea
+
+# Python
+.venv
+__pycache__
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache
+tests
+
+# Node & Frontend
+frontend/node_modules
+frontend/dist
+frontend/.vite
+
+# Data & Uploads
+data
+uploads
+mockups
+test_videos
+
