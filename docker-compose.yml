@@ -1,0 +1,160 @@
+services:
+  # ============================================================================
+  # Internal Infrastructure Services (Isolated on backend-net)
+  # ============================================================================
+  redis:
+    image: redis:7-alpine
+    container_name: syncmp-redis
+    command: ["redis-server", "--appendonly", "yes"]
+    expose:
+      - "6379"  # Accessible ONLY within backend-net; no host port mapping
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    networks:
+      - backend-net
+    restart: unless-stopped
+
+  # ============================================================================
+  # Application Services
+  # ============================================================================
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: syncmp-api
+    ports:
+      # Ingress entrypoint: Single exposed port for web UI, video uploads & SSE
+      - "8000:8000"
+    environment:
+      - SYNCMP_REDIS_URL=redis://redis:6379/0
+      - SYNCMP_CELERY_BROKER_URL=redis://redis:6379/0
+      - SYNCMP_CELERY_RESULT_BACKEND=redis://redis:6379/1
+      - SYNCMP_UPLOAD_DIR=/app/data/uploads
+      - SYNCMP_PROCESSING_DIR=/app/data/processing
+      - SYNCMP_HLS_DIR=/app/data/hls
+      - SYNCMP_THUMBNAILS_DIR=/app/data/thumbnails
+      - SYNCMP_STT_MODEL_DIR=/app/data/processing/models/whisper
+      - SYNCMP_OCR_MODEL_DIR=/app/data/processing/models/easyocr
+      - SYNCMP_SCENE_MODEL_DIR=/app/data/processing/models/transnetv2
+      - HF_HOME=/app/data/processing/models/hf
+    volumes:
+      - ./data/uploads:/app/data/uploads
+      - ./data/processing:/app/data/processing
+      - ./data/hls:/app/data/hls
+      - ./data/thumbnails:/app/data/thumbnails
+      - ./backend:/app/backend
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - frontend-net
+      - backend-net
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: syncmp-worker
+    command: [
+      "celery",
+      "-A",
+      "backend.celery_app.celery_app",
+      "worker",
+      "--loglevel=INFO",
+      "--concurrency=1",
+      "-P",
+      "solo"
+    ]
+    # No exposed ports; interacts strictly with Redis and shared volumes
+    environment:
+      - SYNCMP_REDIS_URL=redis://redis:6379/0
+      - SYNCMP_CELERY_BROKER_URL=redis://redis:6379/0
+      - SYNCMP_CELERY_RESULT_BACKEND=redis://redis:6379/1
+      - SYNCMP_UPLOAD_DIR=/app/data/uploads
+      - SYNCMP_PROCESSING_DIR=/app/data/processing
+      - SYNCMP_HLS_DIR=/app/data/hls
+      - SYNCMP_THUMBNAILS_DIR=/app/data/thumbnails
+      - SYNCMP_STT_MODEL_DIR=/app/data/processing/models/whisper
+      - SYNCMP_OCR_MODEL_DIR=/app/data/processing/models/easyocr
+      - SYNCMP_SCENE_MODEL_DIR=/app/data/processing/models/transnetv2
+      - HF_HOME=/app/data/processing/models/hf
+    volumes:
+      - ./data/uploads:/app/data/uploads
+      - ./data/processing:/app/data/processing
+      - ./data/hls:/app/data/hls
+      - ./data/thumbnails:/app/data/thumbnails
+      - ./backend:/app/backend
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "celery", "-A", "backend.celery_app.celery_app", "inspect", "ping"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    networks:
+      - backend-net
+    restart: unless-stopped
+
+  # ============================================================================
+  # Optional Monitoring Services (Scoped to 'monitoring' profile & loopback)
+  # ============================================================================
+  flower:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: syncmp-flower
+    profiles: ["monitoring"]
+    command: ["celery", "-A", "backend.celery_app.celery_app", "flower", "--port=5555"]
+    ports:
+      # Bound strictly to 127.0.0.1 to avoid public network exposure
+      - "127.0.0.1:5555:5555"
+    environment:
+      - SYNCMP_REDIS_URL=redis://redis:6379/0
+      - SYNCMP_CELERY_BROKER_URL=redis://redis:6379/0
+      - SYNCMP_CELERY_RESULT_BACKEND=redis://redis:6379/1
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5555/healthcheck')"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    networks:
+      - backend-net
+    restart: unless-stopped
+
+  redis-commander:
+    image: rediscommander/redis-commander:latest
+    container_name: syncmp-redis-commander
+    profiles: ["monitoring"]
+    ports:
+      # Bound strictly to 127.0.0.1 to avoid public network exposure
+      - "127.0.0.1:8081:8081"
+    environment:
+      - REDIS_HOSTS=local:redis:6379
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - backend-net
+    restart: unless-stopped
+
+networks:
+  frontend-net:
+    name: syncmp-frontend-net
+    driver: bridge
+  backend-net:
+    name: syncmp-backend-net
+    driver: bridge
+
+volumes:
+  redis-data:
+    name: syncmp-redis-data
