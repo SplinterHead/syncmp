@@ -59,7 +59,7 @@ RUN apt-get update && \
     rm -rf /var/lib/apt/lists/*
 
 WORKDIR /tmp/nv-codec-headers
-RUN git clone --depth 1 -b n12.1.14.0 https://git.videolan.org/git/ffmpeg/nv-codec-headers.git . && \
+RUN git clone --depth 1 -b n12.1.14.0 https://github.com/FFmpeg/nv-codec-headers.git . && \
     make install && \
     rm -rf /tmp/nv-codec-headers
 
