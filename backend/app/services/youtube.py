@@ -26,6 +26,65 @@ class DownloadCancelledError(RuntimeError):
     """Raised when an active YouTube download is aborted by a deletion request."""
 
 
+class _YtDlpLogger:
+    """Route yt-dlp diagnostics to Python logging without progress bar noise."""
+
+    @staticmethod
+    def _is_progress_line(msg: str) -> bool:
+        return msg.startswith("[download]") and "%" in msg
+
+    def debug(self, msg: str) -> None:
+        if msg and not self._is_progress_line(msg):
+            logger.debug("[yt-dlp] %s", msg)
+
+    def info(self, msg: str) -> None:
+        if msg and not self._is_progress_line(msg):
+            logger.info("[yt-dlp] %s", msg)
+
+    def warning(self, msg: str) -> None:
+        if msg:
+            logger.warning("[yt-dlp] %s", msg)
+
+    def error(self, msg: str) -> None:
+        if msg:
+            logger.error("[yt-dlp] %s", msg)
+
+
+def _retry_sleep_http(attempt: int) -> float:
+    return min(10.0, float(2 ** max(0, attempt - 1)))
+
+
+def _retry_sleep_extractor(attempt: int) -> float:
+    return min(5.0, float(max(1, attempt)))
+
+
+def _base_ydl_opts() -> dict:
+    """Common yt-dlp options enabling EJS challenge solving, logging, and retries."""
+    opts: dict = {
+        "noplaylist": True,
+        "quiet": True,
+        "no_warnings": False,
+        "logger": _YtDlpLogger(),
+        "retries": 10,
+        "fragment_retries": 10,
+        "extractor_retries": 3,
+        "file_access_retries": 3,
+        "retry_sleep_functions": {
+            "http": _retry_sleep_http,
+            "fragment": _retry_sleep_http,
+            "extractor": _retry_sleep_extractor,
+        },
+    }
+    deno_path = shutil.which("deno")
+    if deno_path:
+        opts["js_runtimes"] = {"deno": {"path": deno_path}}
+    else:
+        logger.warning(
+            "deno not found on PATH; YouTube JS challenge solving (yt-dlp-ejs) may fail with HTTP 403."
+        )
+    return opts
+
+
 class YouTubeDownloadResult(BaseModel):
     youtube_id: str
     canonical_url: str
@@ -109,7 +168,8 @@ def fetch_youtube_metadata(url: str) -> tuple[str | None, str | None, float | No
 
     yt_id = extract_youtube_video_id(url)
     watch_url = canonical_youtube_url(yt_id)
-    with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "noplaylist": True, "skip_download": True}) as ydl:
+    ydl_opts = {**_base_ydl_opts(), "skip_download": True}
+    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
         info = ydl.extract_info(watch_url, download=False)
     return _extract_title_and_channel(info, fallback_title=yt_id)
 
@@ -181,11 +241,9 @@ def download_youtube_video(
         on_progress(2, f"Fetching stream metadata for {yt_id}")
 
     ydl_opts = {
+        **_base_ydl_opts(),
         "format": format_selector,
         "merge_output_format": "mp4",
-        "noplaylist": True,
-        "quiet": True,
-        "no_warnings": True,
         "outtmpl": str(staging_dir / f"{yt_id}.%(ext)s"),
         "progress_hooks": [_progress_hook],
     }

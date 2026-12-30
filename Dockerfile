@@ -118,6 +118,9 @@ RUN apt-get update && \
     apt-get install -y --no-install-recommends ffmpeg && \
     rm -rf /var/lib/apt/lists/*
 
+# External JS runtime required by yt-dlp-ejs to solve YouTube challenges
+COPY --from=denoland/deno:bin-2.9.10 /deno /usr/local/bin/deno
+
 RUN groupadd -g 10001 appgroup && \
     useradd -u 10001 -g appgroup -s /bin/sh -m appuser
 
@@ -175,6 +178,8 @@ RUN apt-get update && \
 
 COPY --from=ffmpeg-nvenc-builder /opt/ffmpeg/bin/ /usr/local/bin/
 COPY --from=ffmpeg-nvenc-builder /opt/ffmpeg/lib/ /usr/local/lib/
+# External JS runtime required by yt-dlp-ejs to solve YouTube challenges
+COPY --from=denoland/deno:bin-2.9.10 /deno /usr/local/bin/deno
 
 RUN groupadd -g 10001 appgroup && \
     useradd -u 10001 -g appgroup -s /bin/sh -m appuser

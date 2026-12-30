@@ -7,6 +7,8 @@ from backend.app.config import settings
 from backend.app.main import app
 from backend.app.services.youtube import (
     YouTubeDownloadResult,
+    _YtDlpLogger,
+    _base_ydl_opts,
     deterministic_youtube_paths,
     extract_youtube_video_id,
 )
@@ -236,5 +238,36 @@ def test_list_uploads_includes_inflight_youtube_download_on_refresh(
     list_after = client.get("/api/uploads")
     assert list_after.status_code == 200
     assert list_after.json()["files"] == []
+
+
+def test_yt_dlp_logger_forwards_warnings_and_skips_progress_spam(caplog):
+    yt_logger = _YtDlpLogger()
+    with caplog.at_level("DEBUG", logger="backend.app.services.youtube"):
+        yt_logger.debug("[download]  12.3% of 100.00MiB at 4.00MiB/s ETA 00:22")
+        yt_logger.info("[download]  50.0% of 100.00MiB at 4.00MiB/s ETA 00:12")
+        yt_logger.warning("No supported JavaScript runtime could be found")
+        yt_logger.error("HTTP Error 403: Forbidden")
+
+    messages = [rec.getMessage() for rec in caplog.records]
+    assert not any("12.3%" in m or "50.0%" in m for m in messages)
+    assert any("No supported JavaScript runtime" in m for m in messages)
+    assert any("HTTP Error 403: Forbidden" in m for m in messages)
+
+
+def test_base_ydl_opts_enables_deno_logging_and_retries(monkeypatch):
+    monkeypatch.setattr(
+        "backend.app.services.youtube.shutil.which",
+        lambda name: "/usr/local/bin/deno" if name == "deno" else None,
+    )
+    opts = _base_ydl_opts()
+    assert opts["no_warnings"] is False
+    assert opts["noplaylist"] is True
+    assert isinstance(opts["logger"], _YtDlpLogger)
+    assert opts["js_runtimes"] == {"deno": {"path": "/usr/local/bin/deno"}}
+    assert opts["retries"] >= 5
+    assert opts["fragment_retries"] >= 5
+    assert opts["extractor_retries"] >= 1
+    assert set(opts["retry_sleep_functions"]) == {"http", "fragment", "extractor"}
+
 
 
